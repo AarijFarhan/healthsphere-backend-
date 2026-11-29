@@ -2,14 +2,18 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { Logger } from 'nestjs-pino';
 import * as helmet from 'helmet';
 import * as compression from 'compression';
 import * as path from 'path';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { CORS_ORIGINS } from './common/cors';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
+  const logger = app.get(Logger);
+  app.useLogger(logger);
 
   app.use(helmet.default());
   app.use(compression());
@@ -18,7 +22,7 @@ async function bootstrap() {
   });
 
   app.enableCors({
-    origin: ['http://localhost:5173', 'http://localhost:3000'],
+    origin: CORS_ORIGINS,
     credentials: true,
   });
 
@@ -49,14 +53,15 @@ async function bootstrap() {
     .addTag('Reports', 'AI-generated health reports')
     .addTag('Notifications', 'User notification management')
     .addTag('Facilities', 'Healthcare facility management')
+    .addTag('Health', 'Service health check')
     .build();
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('api/docs', app, document);
 
   const port = process.env.PORT || 3001;
   await app.listen(port);
-  console.log(`🏥 HealthSphere API running on http://localhost:${port}`);
-  console.log(`📚 Swagger docs at http://localhost:${port}/api/docs`);
-  console.log(`🤖 AI features: Gemini Chat + HF Models (use real keys for production)`);
+  logger.log(`🏥 HealthSphere API running on http://localhost:${port}`, 'Bootstrap');
+  logger.log(`📚 Swagger docs at http://localhost:${port}/api/docs`, 'Bootstrap');
+  logger.log(`🤖 AI features: Gemini Chat + HF Models (use real keys for production)`, 'Bootstrap');
 }
 bootstrap();

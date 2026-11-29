@@ -1,5 +1,6 @@
 import { Controller, Post, Get, Body, Param, UseGuards, Query } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { HuggingFaceService } from './huggingface.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PaginationDto } from '../common/pagination/pagination.dto';
@@ -8,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 
 @ApiTags('AI Models')
 @Controller('ml')
+@Throttle({ default: { limit: 20, ttl: 60000 } })
 export class HuggingFaceController {
   constructor(
     private hfService: HuggingFaceService,

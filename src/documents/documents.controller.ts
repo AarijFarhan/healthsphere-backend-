@@ -15,6 +15,8 @@ import { ApiTags, ApiBearerAuth, ApiConsumes, ApiQuery } from '@nestjs/swagger';
 import { DocumentsService } from './documents.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PaginationDto } from '../common/pagination/pagination.dto';
+import { Throttle } from '@nestjs/throttler';
+import { documentFileFilter } from '../common/upload/file-filter';
 
 @ApiTags('Documents')
 @Controller()
@@ -25,7 +27,8 @@ export class DocumentsController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }))
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 }, fileFilter: documentFileFilter }))
   uploadDocument(
     @Param('patientId') patientId: string,
     @UploadedFile() file: Express.Multer.File,

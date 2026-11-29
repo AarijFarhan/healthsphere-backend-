@@ -4,6 +4,7 @@ import { PaginationDto } from '../common/pagination/pagination.dto';
 import { paginated } from '../common/pagination/pagination';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { GeminiService } from '../gemini/gemini.service';
+import { validateFileContent } from '../common/upload/file-filter';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -19,6 +20,7 @@ export class DocumentsService {
 
   async uploadDocument(patientId: string, file: Express.Multer.File) {
     if (!file?.buffer?.length) throw new BadRequestException('File is required');
+    const storedExtension = validateFileContent(file);
 
     const resolvedPatientId = await this.resolvePatientId(patientId);
     const patient = await this.prisma.patient.findUnique({ where: { id: resolvedPatientId } });
@@ -33,7 +35,7 @@ export class DocumentsService {
     } catch {
       const uploadDir = path.resolve(process.env.UPLOAD_DIR || 'uploads');
       fs.mkdirSync(uploadDir, { recursive: true });
-      const storedName = `${Date.now()}-${Math.random().toString(36).slice(2)}-${path.basename(file.originalname)}`;
+      const storedName = `${Date.now()}-${Math.random().toString(36).slice(2)}${storedExtension}`;
       fs.writeFileSync(path.join(uploadDir, storedName), file.buffer);
       fileUrl = `/uploads/${storedName}`;
     }

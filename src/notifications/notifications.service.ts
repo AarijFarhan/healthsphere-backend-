@@ -2,10 +2,14 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaginationDto } from '../common/pagination/pagination.dto';
 import { paginated } from '../common/pagination/pagination';
+import { NotificationsGateway } from './notifications.gateway';
 
 @Injectable()
 export class NotificationsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private gateway: NotificationsGateway,
+  ) {}
 
   async getNotifications(userId: string, pagination?: PaginationDto) {
     const page = pagination?.page || 1;
@@ -21,9 +25,17 @@ export class NotificationsService {
   }
 
   async createNotification(userId: string, title: string, body: string, type = 'info', link?: string) {
-    return this.prisma.notification.create({
+    const notification = await this.prisma.notification.create({
       data: { userId, title, body, type, link },
     });
+    this.gateway.emitToUser(userId, 'notification:new', notification);
+    return notification;
+  }
+
+  emitAppointmentStatus(userIds: string[], appointment: { id: string; status: string }) {
+    for (const userId of userIds) {
+      this.gateway.emitToUser(userId, 'appointment:status', { id: appointment.id, status: appointment.status });
+    }
   }
 
   async markRead(id: string) {

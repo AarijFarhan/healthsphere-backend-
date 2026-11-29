@@ -2,6 +2,7 @@ import {
   Controller, Get, Post, Param, Body, Query, UseGuards, Req,
 } from '@nestjs/common';
 import { PaginationDto } from '../common/pagination/pagination.dto';
+import { Throttle } from '@nestjs/throttler';
 import { paginated } from '../common/pagination/pagination';
 import { ApiTags, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { GeminiService } from './gemini.service';
@@ -17,6 +18,7 @@ export class GeminiController {
   ) {}
 
   @Post('chat')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   async chat(@Req() req: any, @Body() body: { message: string; sessionId?: string }) {

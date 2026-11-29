@@ -1,7 +1,10 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { LoggerModule } from 'nestjs-pino';
+import { loggerConfig } from './common/logger/logger.config';
+import { HealthModule } from './health/health.module';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
-import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_GUARD } from '@nestjs/core';
 import { PrismaModule } from './prisma/prisma.module';
 import { CloudinaryModule } from './cloudinary/cloudinary.module';
 import { GeminiModule } from './gemini/gemini.module';
@@ -20,11 +23,11 @@ import { MedicationsModule } from './medications/medications.module';
 import { SymptomsModule } from './symptoms/symptoms.module';
 import { AdminModule } from './admin/admin.module';
 import { FacilitiesModule } from './facilities/facilities.module';
-import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    LoggerModule.forRootAsync({ inject: [ConfigService], useFactory: loggerConfig }),
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 100 }]),
     PrismaModule,
     CloudinaryModule,
@@ -44,10 +47,10 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
     SymptomsModule,
     AdminModule,
     FacilitiesModule,
+    HealthModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
-    { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
   ],
 })
 export class AppModule {}
