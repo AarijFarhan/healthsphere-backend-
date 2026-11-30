@@ -29,13 +29,33 @@ export class AuthService {
     const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (existing) throw new UnauthorizedException('Email already registered');
 
+    const role = dto.role || 'patient';
+    const fullName = dto.fullName?.trim() || dto.email.split('@')[0];
     const passwordHash = await bcrypt.hash(dto.password, 10);
-    const user = await this.prisma.user.create({
-      data: {
-        email: dto.email,
-        passwordHash,
-        role: dto.role || 'patient',
-      },
+    const user = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: { email: dto.email, passwordHash, role },
+      });
+      if (role === 'clinician') {
+        await tx.clinician.create({
+          data: {
+            userId: created.id,
+            fullName,
+            specialty: dto.specialty?.trim() || 'General Practice',
+            facilityName: dto.facilityName?.trim() || 'Not specified',
+          },
+        });
+      } else {
+        await tx.patient.create({
+          data: {
+            userId: created.id,
+            fullName,
+            dob: dto.dob ? new Date(dto.dob) : new Date('2000-01-01T00:00:00.000Z'),
+            gender: dto.gender?.trim() || 'not specified',
+          },
+        });
+      }
+      return created;
     });
 
     const tokens = await this.issueTokens(user);
