@@ -58,15 +58,42 @@ export class AppointmentsService {
     return appointment;
   }
 
-  async updateAppointment(id: string, dto: UpdateAppointmentDto) {
+  async updateAppointment(id: string, dto: UpdateAppointmentDto, userId: string, role: string) {
     const apt = await this.prisma.appointment.findUnique({ where: { id } });
     if (!apt) throw new NotFoundException('Appointment not found');
+
+    if (role === 'clinician') {
+      const clinician = await this.prisma.clinician.findUnique({ where: { userId } });
+      if (!clinician || apt.clinicianId !== clinician.id) throw new NotFoundException('Appointment not found');
+      if (dto.status && !['confirmed', 'cancelled', 'completed'].includes(dto.status)) {
+        throw new NotFoundException('Invalid status');
+      }
+    } else if (role === 'patient') {
+      const patient = await this.prisma.patient.findUnique({ where: { userId } });
+      if (!patient || apt.patientId !== patient.id) throw new NotFoundException('Appointment not found');
+      if (dto.status && dto.status !== 'cancelled') throw new NotFoundException('Invalid status');
+    }
+
     const updated = await this.prisma.appointment.update({
       where: { id },
       data: { status: dto.status, notes: dto.notes },
+      include: {
+        patient: { select: { fullName: true } },
+        clinician: { select: { fullName: true, specialty: true } },
+      },
     });
     if (updated.status !== apt.status) await this.notifyAppointment(id, 'status-changed');
     return updated;
+  }
+
+  async getPendingCount(userId: string, role: string) {
+    if (role !== 'clinician') return { count: 0 };
+    const clinician = await this.prisma.clinician.findUnique({ where: { userId } });
+    if (!clinician) throw new NotFoundException('Clinician not found');
+    const count = await this.prisma.appointment.count({
+      where: { clinicianId: clinician.id, status: 'requested' },
+    });
+    return { count };
   }
 
   /** Never throws: a notification problem must not fail the appointment request. */
@@ -91,7 +118,7 @@ export class AppointmentsService {
           'New appointment request',
           `${patient.fullName} requested an appointment on ${when}.`,
           'info',
-          '/dashboard/clinician/notifications',
+          '/dashboard/clinician/appointments',
         );
       } else {
         const type = status === 'confirmed' || status === 'completed' ? 'success' : status === 'cancelled' ? 'alert' : 'info';

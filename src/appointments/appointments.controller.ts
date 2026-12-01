@@ -24,8 +24,13 @@ export class AppointmentsController {
     return this.appointmentsService.createAppointment(dto, req.user.sub);
   }
 
+  @Get('pending-count')
+  getPendingCount(@Req() req: any) {
+    return this.appointmentsService.getPendingCount(req.user.sub, req.user.role);
+  }
+
   @Patch(':id')
-  updateAppointment(@Param('id') id: string, @Body() dto: UpdateAppointmentDto) {
-    return this.appointmentsService.updateAppointment(id, dto);
+  updateAppointment(@Param('id') id: string, @Body() dto: UpdateAppointmentDto, @Req() req: any) {
+    return this.appointmentsService.updateAppointment(id, dto, req.user.sub, req.user.role);
   }
 }
