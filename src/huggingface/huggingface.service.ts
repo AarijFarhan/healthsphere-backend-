@@ -1,190 +1,136 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { checkInteractions } from '../medications/interactions';
+
+const NER_URL = 'https://router.huggingface.co/hf-inference/models/d4data/biomedical-ner-all';
+const TIMEOUT_MS = 12000;
+/** The model reads at most 512 tokens, so longer text is sent in pieces */
+const CHUNK_CHARS = 1200;
+const MIN_SCORE = 0.5;
+const TAG_LABELS = ['Medication', 'Disease_disorder', 'Sign_symptom'];
+
+export interface MedicalEntity {
+  text: string;
+  label: string;
+  confidence: number;
+}
+
+interface NerToken {
+  entity_group: string;
+  score: number;
+  word: string;
+  start?: number;
+  end?: number;
+}
 
 @Injectable()
 export class HuggingFaceService {
   private readonly logger = new Logger(HuggingFaceService.name);
-  private apiToken: string;
-  private baseUrl = 'https://api-inference.huggingface.co/models';
+  private readonly apiToken = process.env.HF_API_TOKEN || '';
 
-  constructor() {
-    this.apiToken = process.env.HF_API_TOKEN || '';
+  isEnabled(): boolean {
+    return this.apiToken !== '';
   }
 
-  async predictDiseaseRisk(symptoms: string[], patientData: any): Promise<{
-    predictions: Array<{ condition: string; probability: number }>;
-  }> {
-    if (!this.apiToken) return this.simulateRiskPrediction(symptoms, patientData);
+  /** Finds medical terms. When the model cannot be used, says so instead of guessing */
+  async analyzeMedicalText(text: string): Promise<{ entities: MedicalEntity[]; summary: string; available: boolean }> {
+    const entities = await this.findEntities(text);
+    if (!entities) {
+      return { entities: [], summary: 'Medical text analysis is currently unavailable.', available: false };
+    }
+    const labels = [...new Set(entities.map((e) => e.label))];
+    return {
+      entities,
+      summary: `The model found ${entities.length} medical terms. Types: ${labels.join(', ') || 'none'}. It can miss or mislabel terms.`,
+      available: true,
+    };
+  }
 
+  /** Medication, disease and symptom names for document tags; empty when unavailable */
+  async extractEntityTags(text: string): Promise<string[]> {
+    const names = ((await this.findEntities(text)) ?? [])
+      .filter((e) => TAG_LABELS.includes(e.label))
+      .map((e) => e.text.toLowerCase().trim())
+      .filter((name) => name.length >= 3 && name.length <= 40);
+    return [...new Set(names)].slice(0, 10);
+  }
+
+  async assessMedicationSafety(medications: string[]) {
+    // A curated list, not a model
+    return checkInteractions(medications);
+  }
+
+  /** null means the analysis could not be done */
+  private async findEntities(text: string): Promise<MedicalEntity[] | null> {
+    if (!this.isEnabled() || !text.trim()) return null;
     try {
-      const response = await fetch(`${this.baseUrl}/microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${this.apiToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          inputs: `Patient symptoms: ${symptoms.join(', ')}. Medical history: ${JSON.stringify(patientData)}. What are the potential conditions?`,
-        }),
-      });
-      const data = await response.json();
-      return this.parseNLPResult(data, symptoms);
+      // One time limit for all the pieces together
+      const signal = AbortSignal.timeout(TIMEOUT_MS);
+      const results = await Promise.all(this.split(text).map((chunk) => this.requestEntities(chunk, signal)));
+      return results.flat();
     } catch (err) {
-      this.logger.error('HF API error:', err);
-      return this.simulateRiskPrediction(symptoms, patientData);
+      this.logger.warn(`Hugging Face request failed: ${this.describeError(err)}`);
+      return null;
     }
   }
 
-  async analyzeMedicalText(text: string): Promise<{
-    entities: Array<{ text: string; label: string; confidence: number }>;
-    summary: string;
-  }> {
-    if (!this.apiToken) return this.simulateMedicalNLP(text);
-
-    try {
-      // NER for medical entities
-      const nerRes = await fetch(`${this.baseUrl}/d4data/biomedical-ner-all`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${this.apiToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ inputs: text }),
-      });
-      const entities = await nerRes.json();
-
-      return {
-        entities: this.extractEntities(entities),
-        summary: this.generateSummary(text, entities),
-      };
-    } catch (err) {
-      return this.simulateMedicalNLP(text);
-    }
-  }
-
-  async classifyMedicalImage(imageBase64: string): Promise<{
-    findings: string[];
-    confidence: number;
-  }> {
-    if (!this.apiToken) {
-      return {
-        findings: ['No acute cardiopulmonary process', 'Normal cardiac silhouette', 'Clear lung fields'],
-        confidence: 0.92,
-      };
-    }
-
-    try {
-      const res = await fetch(`${this.baseUrl}/google/vit-base-patch16-224`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${this.apiToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ inputs: imageBase64 }),
-      });
-      const data = await res.json();
-      return { findings: data.map((d: any) => d.label).slice(0, 3), confidence: data[0]?.score || 0.85 };
-    } catch {
-      return { findings: ['Image analysis not available — using fallback'], confidence: 0.5 };
-    }
-  }
-
-  async assessMedicationSafety(medications: string[]): Promise<{
-    interactions: Array<{ drugs: string[]; severity: string; description: string }>;
-    warnings: string[];
-  }> {
-    // Always use simulation for medication safety (requires specialized models)
-    return this.simulateMedicationSafety(medications);
-  }
-
-  // ── Simulated ML predictions ──
-
-  private simulateRiskPrediction(symptoms: string[], patientData: any) {
-    const conditions: { condition: string; probability: number }[] = [];
-    const hasDiabetes = patientData?.chronicConditions?.some((c: string) => c.toLowerCase().includes('diabet'));
-    const hasHypertension = patientData?.chronicConditions?.some((c: string) => c.toLowerCase().includes('hypertens'));
-
-    if (symptoms.some((s) => s.toLowerCase().includes('chest') || s.toLowerCase().includes('breath'))) {
-      conditions.push({ condition: 'Cardiovascular Event Risk', probability: hasHypertension ? 0.45 : 0.18 });
-    }
-    if (symptoms.some((s) => s.toLowerCase().includes('sugar') || s.toLowerCase().includes('thirst'))) {
-      conditions.push({ condition: 'Glycemic Instability', probability: hasDiabetes ? 0.62 : 0.22 });
-    }
-    if (symptoms.some((s) => s.toLowerCase().includes('head') || s.toLowerCase().includes('dizzy'))) {
-      conditions.push({ condition: 'Hypertension-related Symptoms', probability: hasHypertension ? 0.55 : 0.25 });
-    }
-    if (conditions.length === 0) {
-      conditions.push(
-        { condition: 'General Health Check Recommended', probability: 0.8 },
-        { condition: 'Stress-related Symptoms', probability: 0.35 },
-      );
-    }
-    return { predictions: conditions.sort((a, b) => b.probability - a.probability) };
-  }
-
-  private simulateMedicalNLP(text: string) {
-    const lowered = text.toLowerCase();
-    const entities: Array<{ text: string; label: string; confidence: number }> = [];
-
-    const meds = ['lisinopril', 'metformin', 'amlodipine', 'atorvastatin', 'omeprazole', 'levothyroxine', 'metoprolol'];
-    const conditions = ['hypertension', 'diabetes', 'asthma', 'hyperlipidemia', 'anxiety', 'arthritis', 'hypothyroidism'];
-
-    meds.forEach((m) => {
-      if (lowered.includes(m)) entities.push({ text: m, label: 'MEDICATION', confidence: 0.95 });
+  private async requestEntities(chunk: string, signal: AbortSignal): Promise<MedicalEntity[]> {
+    const response = await fetch(NER_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.apiToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ inputs: chunk, parameters: { aggregation_strategy: 'first' } }),
+      signal,
     });
-    conditions.forEach((c) => {
-      if (lowered.includes(c)) entities.push({ text: c, label: 'CONDITION', confidence: 0.92 });
-    });
+    // An error body is never read as a result
+    if (!response.ok) throw new HfHttpError(response.status);
 
-    return { entities, summary: `Medical text analyzed. ${entities.length} entities extracted.` };
+    const data: unknown = await response.json();
+    const isToken = (t: any) => typeof t?.entity_group === 'string' && typeof t?.score === 'number' && typeof t?.word === 'string';
+    if (!Array.isArray(data) || !data.every(isToken)) throw new Error('UnexpectedResponse');
+
+    return (data as NerToken[])
+      .filter((t) => t.score >= MIN_SCORE)
+      .map((t) => ({
+        // Offsets keep the original spelling; "word" is lower-cased by this model
+        text: (typeof t.start === 'number' && typeof t.end === 'number' ? chunk.slice(t.start, t.end) : t.word).trim(),
+        label: t.entity_group,
+        confidence: t.score,
+      }))
+      .filter((e) => e.text && !e.text.startsWith('##'));
   }
 
-  private simulateMedicationSafety(medications: string[]) {
-    const interactions: Array<{ drugs: string[]; severity: string; description: string }> = [];
-    const warnings: string[] = [];
-
-    const lowered = medications.map((m) => m.toLowerCase());
-
-    if (lowered.some((m) => m.includes('lisinopril')) && lowered.some((m) => m.includes('ibuprofen'))) {
-      interactions.push({
-        drugs: ['Lisinopril', 'Ibuprofen'],
-        severity: 'moderate',
-        description: 'NSAIDs may reduce the antihypertensive effect of ACE inhibitors and increase risk of renal impairment.',
-      });
+  private split(text: string): string[] {
+    const chunks: string[] = [];
+    let rest = text.trim();
+    while (rest.length > CHUNK_CHARS) {
+      const space = rest.lastIndexOf(' ', CHUNK_CHARS);
+      const cut = space > 0 ? space : CHUNK_CHARS;
+      chunks.push(rest.slice(0, cut));
+      rest = rest.slice(cut).trim();
     }
-
-    if (lowered.some((m) => m.includes('warfarin')) && lowered.some((m) => m.includes('aspirin'))) {
-      interactions.push({
-        drugs: ['Warfarin', 'Aspirin'],
-        severity: 'high',
-        description: 'Increased risk of bleeding. Monitor INR closely.',
-      });
-    }
-
-    if (interactions.length === 0) {
-      warnings.push('No significant interactions detected among current medications.');
-    }
-
-    return { interactions, warnings };
+    return rest ? [...chunks, rest] : chunks;
   }
 
-  private parseNLPResult(data: any, symptoms: string[]) {
-    const predictions: { condition: string; probability: number }[] = [];
-    try {
-      const text = data?.[0]?.generated_text || '';
-      // Simple parsing
-      if (text) {
-        predictions.push({ condition: 'Based on NLP analysis', probability: 0.75 });
-      }
-    } catch {}
-    return { predictions: predictions.length > 0 ? predictions : [{ condition: 'Further evaluation recommended', probability: 0.7 }] };
-  }
-
-  private extractEntities(data: any): Array<{ text: string; label: string; confidence: number }> {
-    try {
-      return (Array.isArray(data) ? data : []).map((e: any) => ({
-        text: e.word || e.entity_group || '',
-        label: e.entity_group || e.label || 'UNKNOWN',
-        confidence: e.score || 0.8,
-      }));
-    } catch {
-      return [];
+  /** Status or error type only: never the text that was sent */
+  private describeError(err: unknown): string {
+    if (err instanceof HfHttpError) {
+      const meaning: Record<number, string> = {
+        401: 'token rejected',
+        402: 'credits used up',
+        403: 'token lacks permission',
+        429: 'rate limit reached',
+        503: 'model loading or service unavailable',
+      };
+      return `HTTP ${err.status} ${meaning[err.status] ?? ''}`.trim();
     }
+    const error = err as Error & { cause?: { code?: string } };
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return 'timed out';
+    if (error?.message === 'UnexpectedResponse') return 'unexpected response format';
+    return `${error?.name || 'Error'}${error?.cause?.code ? ` (${error.cause.code})` : ''}`;
   }
+}
 
-  private generateSummary(text: string, entities: any): string {
-    const wordCount = text.split(/\s+/).length;
-    const entityTypes = [...new Set(entities.map((e: any) => e.label))];
-    return `Analyzed ${wordCount} words of medical text. Detected entity types: ${entityTypes.join(', ') || 'none'}.`;
+class HfHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`HTTP ${status}`);
   }
 }

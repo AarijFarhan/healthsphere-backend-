@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { HuggingFaceService } from '../huggingface/huggingface.service';
+import { triageSymptoms } from './triage';
 import { GeminiService } from '../gemini/gemini.service';
 import { PaginationDto } from '../common/pagination/pagination.dto';
 import { paginated } from '../common/pagination/pagination';
@@ -9,7 +9,6 @@ import { paginated } from '../common/pagination/pagination';
 export class SymptomsService {
   constructor(
     private prisma: PrismaService,
-    private hf: HuggingFaceService,
     private gemini: GeminiService,
   ) {}
 
@@ -19,18 +18,11 @@ export class SymptomsService {
     duration?: string;
     notes?: string;
   }) {
-    // Get AI triage
-    let aiTriage = '';
-    try {
-      const patient = await this.prisma.patient.findUnique({ where: { id: patientId } });
-      const risk = await this.hf.predictDiseaseRisk(data.symptoms, {
-        chronicConditions: patient?.chronicConditions || [],
-        allergies: patient?.allergies || [],
-      });
-      aiTriage = risk.predictions.map((p) =>
-        `${p.condition}: ${(p.probability * 100).toFixed(0)}% probability`,
-      ).join('; ');
-    } catch {}
+    // Keyword rules, not AI. The field keeps its old name in the database
+    const aiTriage = triageSymptoms(
+      Array.isArray(data.symptoms) ? data.symptoms : [],
+      typeof data.notes === 'string' ? data.notes : '',
+    ).summary;
 
     return this.prisma.symptomLog.create({
       data: {
@@ -73,9 +65,10 @@ export class SymptomsService {
       ? (logs.reduce((sum, l) => sum + l.severity, 0) / logs.length).toFixed(1)
       : '0';
 
-    const analysis = await this.gemini.generateResponse(
-      `Analyze these symptom patterns: ${topSymptoms.map(([s, c]) => `${s}: ${c} times`).join(', ')}. Average severity: ${avgSeverity}/10. Provide brief health recommendations.`,
-    );
+    // The counts are still useful when the AI is unavailable
+    const analysis = logs.length === 0 ? null : await this.gemini.generateResponse(
+      `Analyze these symptom patterns: ${topSymptoms.map(([s, c]) => `${s}: ${c} times`).join(', ')}. Average severity: ${avgSeverity}/10. Give brief general health information.`,
+    ).catch(() => null);
 
     return {
       totalLogs: logs.length,

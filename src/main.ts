@@ -46,7 +46,7 @@ async function bootstrap() {
     .addTag('Auth', 'Authentication endpoints')
     .addTag('Patients', 'Patient profiles and medical timelines')
     .addTag('AI Assistant', 'Gemini-powered AI health chat and analysis')
-    .addTag('AI Models', 'Hugging Face medical ML predictions')
+    .addTag('AI Models', 'Medical term extraction (Hugging Face), rule-based symptom triage and a limited interaction list')
     .addTag('Documents', 'OCR digitization and Cloudinary storage')
     .addTag('Medications', 'Medication reminders and interaction checks')
     .addTag('Symptoms', 'Symptom logging and AI triage')

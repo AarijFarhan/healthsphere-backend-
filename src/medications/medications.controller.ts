@@ -3,6 +3,7 @@ import { ApiTags, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { MedicationsService } from './medications.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PaginationDto } from '../common/pagination/pagination.dto';
+import { MedicationListDto } from './dto/medications.dto';
 
 @ApiTags('Medications')
 @Controller()
@@ -39,7 +40,7 @@ export class MedicationsController {
   }
 
   @Post('medications/check-interactions')
-  checkInteractions(@Body() body: { medications: string[] }) {
+  checkInteractions(@Body() body: MedicationListDto) {
     return this.medsService.checkInteractions(body.medications);
   }
 }
